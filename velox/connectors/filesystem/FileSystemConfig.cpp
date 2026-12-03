@@ -159,6 +159,19 @@ const bool FileSystemWriteConfig::flushOnWrite() {
   return checkAndGetConfigValue<bool, false>(kFlushOnWrite, false);
 }
 
+const bool FileSystemWriteConfig::writeInt96AsTimestamp() {
+  if (exists(kWriteInt96Timestamp)) {
+    return checkAndGetConfigValue<bool, false>(kWriteInt96Timestamp, false);
+  }
+  // Hive's ParquetHiveSerDe historically expects INT96 timestamps. Enable by
+  // default for Hive parquet sinks when the flag is not set explicitly.
+  const std::string connector =
+      checkAndGetConfigValue<std::string, false>(kConnector, "");
+  const std::string format =
+      checkAndGetConfigValue<std::string, false>(kFormat, "");
+  return connector == "hive" && format == "parquet";
+}
+
 const int32_t FileSystemWriteConfig::getZstdCompressionLevel() {
   return checkAndGetConfigValue<int32_t, false>(
       kZstdCompressionLevel, defaultZstdCompressionLevel);

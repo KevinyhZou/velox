@@ -36,10 +36,12 @@ namespace {
 
 class TimestampProjectionOperator : public exec::Operator {
  public:
-  explicit TimestampProjectionOperator(exec::DriverCtx* driverCtx)
+  explicit TimestampProjectionOperator(
+      exec::DriverCtx* driverCtx,
+      TypePtr timestampType = BIGINT())
       : Operator(
             driverCtx,
-            ROW({"timestamp"}, {BIGINT()}),
+            ROW({"timestamp"}, {timestampType}),
             0,
             "timestamp_projection",
             "TimestampProjection") {}
@@ -273,14 +275,21 @@ class WatermarkGeneratorTest : public exec::test::OperatorTestBase {
     return makeRowVector({makeFlatVector<int64_t>(timestamps)});
   }
 
+  RowVectorPtr timestampBatch(const std::vector<Timestamp>& timestamps) {
+    return makeRowVector({makeFlatVector<Timestamp>(timestamps)});
+  }
+
   RowVectorPtr nullableBatch(
       const std::vector<std::optional<int64_t>>& timestamps) {
     return makeRowVector({makeNullableFlatVector<int64_t>(timestamps)});
   }
 
-  WatermarkGenerator makeGenerator(int64_t watermarkInterval) {
+  WatermarkGenerator makeGenerator(
+      int64_t watermarkInterval,
+      TypePtr timestampType = BIGINT()) {
     return WatermarkGenerator(
-        std::make_unique<TimestampProjectionOperator>(driverCtx_.get()),
+        std::make_unique<TimestampProjectionOperator>(
+            driverCtx_.get(), timestampType),
         0,
         0,
         watermarkInterval);
@@ -308,6 +317,16 @@ TEST_F(WatermarkGeneratorTest, emitsOnlyWhenIntervalIsCrossed) {
   EXPECT_EQ(1001, generator.generate(batch({1001})));
   EXPECT_EQ(1001, generator.currentWatermark());
   EXPECT_EQ(1001, generator.lastWatermark());
+}
+
+TEST_F(WatermarkGeneratorTest, acceptsTimestampProjection) {
+  auto generator = makeGenerator(1'000, TIMESTAMP());
+
+  EXPECT_EQ(
+      1'500,
+      generator.generate(timestampBatch({Timestamp(1, 500'000'000)})));
+  EXPECT_EQ(1'500, generator.currentWatermark());
+  EXPECT_EQ(1'500, generator.lastWatermark());
 }
 
 // Verifies that a previously emitted watermark is not emitted again for

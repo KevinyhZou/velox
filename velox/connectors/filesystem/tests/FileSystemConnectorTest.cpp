@@ -81,6 +81,7 @@ TEST_F(FileSystemConnectorTest, testWriteConfigDefaults) {
       writeConfig->getZstdCompressionLevel(),
       FileSystemWriteConfig::defaultZstdCompressionLevel);
   ASSERT_FALSE(writeConfig->flushOnWrite());
+  ASSERT_FALSE(writeConfig->writeInt96AsTimestamp());
 }
 
 TEST_F(FileSystemConnectorTest, testWriteConfigValues) {
@@ -110,6 +111,40 @@ TEST_F(FileSystemConnectorTest, testWriteConfigValues) {
   ASSERT_EQ(writeConfig->getZstdCompressionLevel(), 7);
   ASSERT_EQ(
       writeConfig->getFileCompressionType(), common::CompressionKind_SNAPPY);
+}
+
+TEST_F(FileSystemConnectorTest, testWriteConfigInt96Timestamp) {
+  // Plain filesystem parquet sinks keep INT64 timestamps by default.
+  ASSERT_FALSE(makeWriteConfig(
+                   {
+                       {FileSystemWriteConfig::kFormat, "parquet"},
+                   })
+                   ->writeInt96AsTimestamp());
+
+  // Hive parquet sinks default to INT96 for ParquetHiveSerDe compatibility.
+  ASSERT_TRUE(makeWriteConfig(
+                  {
+                      {FileSystemWriteConfig::kConnector, "hive"},
+                      {FileSystemWriteConfig::kFormat, "parquet"},
+                  })
+                  ->writeInt96AsTimestamp());
+
+  // Explicit false wins over the Hive default.
+  ASSERT_FALSE(makeWriteConfig(
+                   {
+                       {FileSystemWriteConfig::kConnector, "hive"},
+                       {FileSystemWriteConfig::kFormat, "parquet"},
+                       {FileSystemWriteConfig::kWriteInt96Timestamp, "false"},
+                   })
+                   ->writeInt96AsTimestamp());
+
+  // Explicit true enables INT96 for non-Hive filesystem sinks too.
+  ASSERT_TRUE(makeWriteConfig(
+                  {
+                      {FileSystemWriteConfig::kFormat, "parquet"},
+                      {FileSystemWriteConfig::kWriteInt96Timestamp, "true"},
+                  })
+                  ->writeInt96AsTimestamp());
 }
 
 TEST_F(FileSystemConnectorTest, testWriteConfigCompressionValues) {

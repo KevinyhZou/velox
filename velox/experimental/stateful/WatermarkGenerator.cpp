@@ -16,6 +16,7 @@
 #include "velox/experimental/stateful/WatermarkGenerator.h"
 
 #include "velox/common/base/Nulls.h"
+#include "velox/type/Timestamp.h"
 
 namespace facebook::velox::stateful {
 
@@ -116,9 +117,36 @@ std::optional<int64_t> WatermarkGenerator::generate(const RowVectorPtr& input) {
   op_->addInput(input);
   RowVectorPtr timestampVector =
       watermark::getTimestampVector(op_.get(), input);
-  const int64_t* timestamps =
-      timestampVector->childAt(0)->asFlatVector<int64_t>()->rawValues();
+  VELOX_CHECK_GT(
+      timestampVector->childrenSize(), 0, "Watermark projection returned no columns");
+  const auto& timestampColumn = timestampVector->childAt(0);
+  VELOX_CHECK_NOT_NULL(timestampColumn, "Watermark timestamp column is null");
   const vector_size_t timestampSize = timestampVector->size();
+  for (vector_size_t i = 0; i < timestampSize; ++i) {
+    VELOX_CHECK(!timestampColumn->isNullAt(i), "Watermark timestamp is null");
+  }
+
+  const int64_t* timestamps = nullptr;
+  std::vector<int64_t> timestampMillis;
+  if (timestampColumn->typeKind() == TypeKind::BIGINT) {
+    auto* flatTimestamps = timestampColumn->asFlatVector<int64_t>();
+    VELOX_CHECK_NOT_NULL(
+        flatTimestamps, "Watermark BIGINT column must be flat");
+    timestamps = flatTimestamps->rawValues();
+  } else if (timestampColumn->typeKind() == TypeKind::TIMESTAMP) {
+    auto* flatTimestamps = timestampColumn->asFlatVector<Timestamp>();
+    VELOX_CHECK_NOT_NULL(
+        flatTimestamps, "Watermark TIMESTAMP column must be flat");
+    timestampMillis.reserve(timestampSize);
+    for (vector_size_t i = 0; i < timestampSize; ++i) {
+      timestampMillis.push_back(flatTimestamps->valueAt(i).toMillis());
+    }
+    timestamps = timestampMillis.data();
+  } else {
+    VELOX_FAIL(
+        "Watermark timestamp column must be BIGINT or TIMESTAMP, got {}",
+        timestampColumn->type()->toString());
+  }
   std::optional<int64_t> emittedWatermark;
 
   currentWatermark_ = watermark::extractWatermark(
