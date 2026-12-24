@@ -22,8 +22,43 @@
 #include "velox/functions/flinksql/TemporalFunctions.h"
 
 namespace facebook::velox::functions::flinksql {
+namespace {
+
+template <DateTimeUnit kUnit>
+struct ExtractFieldRegistration {
+  template <typename T>
+  using WallTime = ExtractFieldFunction<T, kUnit>;
+
+  template <typename T>
+  using Instant = ExtractFieldFunction<T, kUnit, true>;
+
+  static void registerFunctions(const std::string& name) {
+    registerFunction<WallTime, int64_t, Date>({name});
+    registerFunction<WallTime, int64_t, Timestamp>({name});
+    registerFunction<Instant, int64_t, Timestamp>({name + "_from_instant"});
+    if constexpr (kUnit == DateTimeUnit::kHour) {
+      // Flink's TIME is represented as INTEGER milliseconds of day.
+      registerFunction<WallTime, int64_t, int32_t>({name});
+    }
+    if constexpr (kUnit != DateTimeUnit::kYear) {
+      registerFunction<WallTime, int64_t, IntervalDayTime>({name});
+    }
+  }
+};
+
+} // namespace
 
 void registerTemporalFunctions(const std::string& prefix) {
+  ExtractFieldRegistration<DateTimeUnit::kYear>::registerFunctions(
+      prefix + "flink_extract_year");
+  ExtractFieldRegistration<DateTimeUnit::kDay>::registerFunctions(
+      prefix + "flink_extract_day");
+  ExtractFieldRegistration<DateTimeUnit::kHour>::registerFunctions(
+      prefix + "flink_extract_hour");
+  registerFunction<ExtractIntervalYearsFunction, int64_t, IntervalYearMonth>(
+      {prefix + "flink_extract_year"});
+  registerFunction<ProctimeFunction, Timestamp>({prefix + "proctime"});
+
   // FROM_UNIXTIME / UNIX_TIMESTAMP with Flink semantics.
   registerFunction<FromUnixtimeFunction, Varchar, int64_t>(
       {prefix + "from_unixtime"});

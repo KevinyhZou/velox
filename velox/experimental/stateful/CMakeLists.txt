@@ -27,6 +27,7 @@ velox_add_library(
   StatefulPlanNode.cpp
   StatefulOperator.cpp
   StatefulCalcOperator.cpp
+  StatefulUnnestOperator.cpp
   KeyGroupPartitionFunction.cpp
   StreamPartition.cpp
   StreamJoin.cpp

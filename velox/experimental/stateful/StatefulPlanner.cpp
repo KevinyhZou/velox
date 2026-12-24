@@ -50,6 +50,7 @@
 #include "velox/experimental/stateful/StatefulPlanNode.h"
 #include "velox/experimental/stateful/StatefulSinkOperator.h"
 #include "velox/experimental/stateful/StatefulSourceOperator.h"
+#include "velox/experimental/stateful/StatefulUnnestOperator.h"
 #include "velox/experimental/stateful/StreamJoin.h"
 #include "velox/experimental/stateful/StreamKeyedOperator.h"
 #include "velox/experimental/stateful/StreamPartition.h"
@@ -486,6 +487,11 @@ StatefulOperatorPtr StatefulPlanner::transformGenericOperator(
         std::move(filterNode),
         std::move(projectNode),
         std::move(targets));
+  }
+
+  if (auto unnest = std::dynamic_pointer_cast<const core::UnnestNode>(node)) {
+    return std::make_unique<StatefulUnnestOperator>(
+        nextOperatorId(), ctx_, *unnest, std::move(targets));
   }
 
   std::unique_ptr<exec::Operator> op = transformOperator(node);

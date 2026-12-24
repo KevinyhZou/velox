@@ -48,6 +48,91 @@ inline int64_t millisOfDay(int64_t localMillis) {
   return ((localMillis % kMillisPerDay) + kMillisPerDay) % kMillisPerDay;
 }
 
+// Flink extracts fields from DATE (epoch days), TIME (millis of day) and
+// TIMESTAMP (wall time). For TIMESTAMP_LTZ the planner selects the instant
+// variant, which shifts to the session time zone before extracting.
+template <typename T, DateTimeUnit kUnit, bool kIsInstant = false>
+struct ExtractFieldFunction {
+  VELOX_DEFINE_FUNCTION_TYPES(T);
+
+  void initialize(
+      const std::vector<TypePtr>& /*inputTypes*/,
+      const core::QueryConfig& config,
+      const arg_type<Timestamp>* /*timestamp*/) {
+    if constexpr (kIsInstant) {
+      timeZone_ = detail::getSessionTimeZone(config);
+    }
+  }
+
+  void call(out_type<int64_t>& result, int32_t value) {
+    if constexpr (kUnit == DateTimeUnit::kHour) {
+      result = (value % kMillisPerDay) / kMillisPerHour;
+    } else {
+      result = extractDateField(value);
+    }
+  }
+
+  void call(out_type<int64_t>& result, Timestamp timestamp) {
+    if (timeZone_ != nullptr) {
+      timestamp.toTimezone(*timeZone_);
+    }
+    const auto millis = timestamp.toMillis();
+    // Flink's codegen uses integer division and signed remainder, including
+    // for timestamps before the epoch.
+    if constexpr (kUnit == DateTimeUnit::kHour) {
+      result = (millis % kMillisPerDay) / kMillisPerHour;
+    } else {
+      result = extractDateField(millis / kMillisPerDay);
+    }
+  }
+
+  void call(out_type<int64_t>& result, int64_t intervalMillis) {
+    if constexpr (kUnit == DateTimeUnit::kHour) {
+      result = (intervalMillis % kMillisPerDay) / kMillisPerHour;
+    } else {
+      result = intervalMillis / kMillisPerDay;
+    }
+  }
+
+ private:
+  static constexpr int64_t kMillisPerHour = 3'600'000;
+
+  static int64_t extractDateField(int32_t days) {
+    const auto date = getDateTime(days);
+    if constexpr (kUnit == DateTimeUnit::kYear) {
+      return getYear(date);
+    } else {
+      return getDay(date);
+    }
+  }
+
+  const tz::TimeZone* timeZone_{nullptr};
+};
+
+template <typename T>
+struct ExtractIntervalYearsFunction {
+  VELOX_DEFINE_FUNCTION_TYPES(T);
+
+  void call(
+      out_type<int64_t>& result,
+      const arg_type<IntervalYearMonth>& months) {
+    result = months / 12;
+  }
+};
+
+// Flink materializes a processing-time attribute from the operator clock as
+// an epoch timestamp with millisecond precision.
+template <typename T>
+struct ProctimeFunction {
+  VELOX_DEFINE_FUNCTION_TYPES(T);
+
+  static constexpr bool is_deterministic = false;
+
+  void call(out_type<Timestamp>& result) {
+    result = Timestamp::fromMillis(RecordClock::current().toMillis());
+  }
+};
+
 // Flink CURRENT_TIMESTAMP / NOW(): TIMESTAMP_LTZ(3) semantics. The value is
 // an epoch timestamp; rendering with the session timezone happens in the
 // Flink sink layer, so the function itself needs no timezone conversion.
